@@ -6,9 +6,9 @@ import (
 	"sync"
 )
 
-// Registry holds the capabilities available to the agent. In the MVP it is a
-// flat global registry; per-user/private capabilities (toolkit connections) are
-// a later addition.
+// Registry holds the capabilities available to the agent. Global capabilities
+// (OwnerID == "") are keyed by name; per-user private capabilities are keyed by
+// ownerID/name so multiple users may register the same logical name.
 type Registry struct {
 	mu   sync.RWMutex
 	caps map[string]Capability
@@ -19,35 +19,57 @@ func NewRegistry() *Registry {
 	return &Registry{caps: make(map[string]Capability)}
 }
 
-// Register adds a capability.
+// registryKey is the internal map key for a capability entry.
+func registryKey(meta Meta) string {
+	if meta.OwnerID != "" {
+		return meta.OwnerID + "/" + meta.Name
+	}
+	return meta.Name
+}
+
+// Register adds a capability. Private capabilities for different owners may
+// share the same Meta.Name; reconnecting the same owner replaces in place.
 func (r *Registry) Register(c Capability) error {
 	meta := c.Meta()
 	if meta.Name == "" {
 		return fmt.Errorf("capability: name must not be empty")
 	}
 	r.mu.Lock()
-	r.caps[meta.Name] = c
+	r.caps[registryKey(meta)] = c
 	r.mu.Unlock()
 	return nil
 }
 
-// Get returns a capability by name.
+// Get returns a global (unscoped) capability by name.
 func (r *Registry) Get(name string) (Capability, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	c, ok := r.caps[name]
-	return c, ok
+	return r.GetForUser(name, "")
 }
 
-// Visible returns the metadata of every capability the given roles may use,
-// sorted by name for deterministic planner prompts.
-func (r *Registry) Visible(roles []string) []Meta {
+// GetForUser resolves a capability by logical name for a specific user. A user's
+// private registration takes precedence over a global capability with the same name.
+func (r *Registry) GetForUser(name, userID string) (Capability, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if userID != "" {
+		if c, ok := r.caps[registryKey(Meta{Name: name, OwnerID: userID})]; ok {
+			return c, true
+		}
+	}
+	if c, ok := r.caps[name]; ok && c.Meta().OwnerID == "" {
+		return c, true
+	}
+	return nil, false
+}
+
+// Visible returns the metadata of every capability userID may use (owner scope
+// plus role filter), sorted by name for deterministic planner prompts.
+func (r *Registry) Visible(userID string, roles []string) []Meta {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	var out []Meta
 	for _, c := range r.caps {
 		meta := c.Meta()
-		if !hasRole(meta.RequiredRoles, roles) {
+		if !meta.AccessibleBy(userID, roles) {
 			continue
 		}
 		out = append(out, meta)
@@ -56,9 +78,9 @@ func (r *Registry) Visible(roles []string) []Meta {
 	return out
 }
 
-// hasRole reports whether the user holds at least one required role, or the
-// capability is unrestricted.
-func hasRole(required, have []string) bool {
+// hasRequiredRole reports whether the user holds at least one required role, or
+// the capability is unrestricted.
+func hasRequiredRole(required, have []string) bool {
 	if len(required) == 0 {
 		return true
 	}

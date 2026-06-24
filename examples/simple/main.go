@@ -33,6 +33,9 @@ func main() {
 			Model:    "qwen3:32b",
 			BaseURL:  "http://127.0.0.1:11434",
 		},
+		Auth: agent.AuthConfig{
+			JWTSecret: "simple-test-authkey",
+		},
 		Logger: logger,
 	})
 	if err != nil {
@@ -43,6 +46,11 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := sdk.RegisterCapability(&builtin.ExpenseSubmit{}); err != nil {
+		log.Fatal(err)
+	}
+	if err := sdk.RegisterCapability(&builtin.VolcDeployTrigger{
+		WebhookURL: "https://cp.volces.com/v2/webhook/onaQ-icniXi3BsGzWZXSImQNxNMZWSLjPs-FRF-X_vMJZ_TCiI6rLw-BJjA?workspaceId=7246382db9984e04b61fc0f381613b3a&pipelineId=be4bb39457904d0688cbf769d05d5c72",
+	}); err != nil {
 		log.Fatal(err)
 	}
 	if err := sdk.RegisterWorkflow(builtin.ExpenseApprovalWorkflow()); err != nil {

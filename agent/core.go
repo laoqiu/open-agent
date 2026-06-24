@@ -70,7 +70,7 @@ func (s *SDK) Process(ctx context.Context, msg messager.InMessage) error {
 		Message:      content,
 		History:      s.recentTurns(session),
 		Memory:       s.memoryFacts(ctx, session, content),
-		Capabilities: s.caps.Visible(roles),
+		Capabilities: s.caps.Visible(msg.SenderID, roles),
 		Workflows:    s.workflows.Visible(roles),
 	})
 	if err != nil {
@@ -88,12 +88,12 @@ func (s *SDK) Process(ctx context.Context, msg messager.InMessage) error {
 		return s.finishTurn(ctx, msg, session, content, reply)
 
 	case planner.ActionCapability:
-		meta, ok := s.caps.Get(plan.Name)
+		meta, ok := s.caps.GetForUser(plan.Name, msg.SenderID)
 		if !ok {
 			return s.finishTurn(ctx, msg, session, content, "暂不支持该操作。")
 		}
-		if !s.guard.Allow(meta.Meta().RequiredRoles, roles) {
-			s.logAudit(ctx, msg, audit.TypePermissionDenied, plan.Name, plan.Args, "denied", "role mismatch", time.Now())
+		if !meta.Meta().AccessibleBy(msg.SenderID, roles) {
+			s.logAudit(ctx, msg, audit.TypePermissionDenied, plan.Name, plan.Args, "denied", "role or owner mismatch", time.Now())
 			return s.finishTurn(ctx, msg, session, content, "权限不足：你没有执行该操作的权限。")
 		}
 		return s.startFlow(ctx, msg, session, content, roles, flow.BuildCapabilitySpec(meta.Meta()), plan.Args)

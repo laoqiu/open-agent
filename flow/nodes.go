@@ -35,7 +35,7 @@ func (s *State) setBranch(v string) { s.branch = v }
 func (d deps) collectNode(n NodeSpec) func(context.Context, State) (State, error) {
 	return func(ctx context.Context, s State) (State, error) {
 		s.ensureSlots()
-		meta, _ := d.caps.Get(n.Capability)
+		meta, _ := d.caps.GetForUser(n.Capability, s.UserID)
 
 		// On a structured (form) resume, fill slots directly — no extraction.
 		if len(s.ResumeSlots) > 0 {
@@ -173,7 +173,7 @@ func (d deps) confirmNode(n NodeSpec) func(context.Context, State) (State, error
 			yes, decided := parseDecision(input)
 			if !decided {
 				// Unrecognized reply: re-ask with the same interrupt.
-				s.Pending = d.confirmInterrupt(n, s.Slots)
+				s.Pending = d.confirmInterrupt(n, s.UserID, s.Slots)
 				s.Reply = s.Pending.Prompt
 				s.setBranch("")
 				return s, nil
@@ -189,7 +189,7 @@ func (d deps) confirmNode(n NodeSpec) func(context.Context, State) (State, error
 			d.log.Info("flow.confirm", "node", n.ID, "confirmed", yes)
 			return s, nil
 		}
-		s.Pending = d.confirmInterrupt(n, s.Slots)
+		s.Pending = d.confirmInterrupt(n, s.UserID, s.Slots)
 		s.Status = "awaiting"
 		s.Reply = s.Pending.Prompt
 		s.setBranch("")
@@ -200,10 +200,10 @@ func (d deps) confirmNode(n NodeSpec) func(context.Context, State) (State, error
 
 // confirmInterrupt builds the confirm interrupt, summarizing the operation's
 // collected parameters so a channel can render a review card with buttons.
-func (d deps) confirmInterrupt(n NodeSpec, slots map[string]any) *Interrupt {
+func (d deps) confirmInterrupt(n NodeSpec, userID string, slots map[string]any) *Interrupt {
 	var meta capability.Capability
 	if n.Capability != "" {
-		meta, _ = d.caps.Get(n.Capability)
+		meta, _ = d.caps.GetForUser(n.Capability, userID)
 	}
 	var collected []Field
 	if meta != nil {
@@ -252,14 +252,14 @@ func (d deps) capabilityNode(n NodeSpec) func(context.Context, State) (State, er
 	return func(ctx context.Context, s State) (State, error) {
 		s.ensureSlots()
 		s.ensureOutputs()
-		cap, ok := d.caps.Get(n.Capability)
+		cap, ok := d.caps.GetForUser(n.Capability, s.UserID)
 		if !ok {
 			s.Status = "error"
 			s.Reply = fmt.Sprintf("能力 %q 不可用。", n.Capability)
 			return s, nil
 		}
 		meta := cap.Meta()
-		if !rolesAllow(meta.RequiredRoles, s.Roles) {
+		if !meta.AccessibleBy(s.UserID, s.Roles) {
 			s.Status = "error"
 			s.Reply = "权限不足：你没有执行该操作的权限。"
 			s.log("权限校验未通过：" + n.Capability)

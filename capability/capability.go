@@ -35,6 +35,10 @@ type Meta struct {
 	Description string // written for the LLM/planner: include when NOT to use it
 	Params      []ParamSpec
 	RequiredRoles []string // empty means everyone
+	// OwnerID scopes a capability to a single user. When non-empty, only that
+	// user may discover (Visible) and invoke the capability — used for tunnel-
+	// registered private toolkit connections. Empty means global/shared.
+	OwnerID string
 	// SkipConfirm omits the confirm (HumanInterrupt) gate before execution. By
 	// default every capability invocation is confirmed (field echo + 确认/取消);
 	// set this for frequent, low-risk operations that should run immediately.
@@ -60,6 +64,14 @@ func (m Meta) Param(name string) (ParamSpec, bool) {
 		}
 	}
 	return ParamSpec{}, false
+}
+
+// AccessibleBy reports whether userID may discover and invoke this capability.
+func (m Meta) AccessibleBy(userID string, roles []string) bool {
+	if m.OwnerID != "" && m.OwnerID != userID {
+		return false
+	}
+	return hasRequiredRole(m.RequiredRoles, roles)
 }
 
 // Result is the outcome of executing a capability. Data is the human/LLM-facing

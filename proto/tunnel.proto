@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package tunnel;
+
+option go_package = "github.com/laoqiu/open-agent/capability/tunnel/pb";
+
+// MessageType distinguishes frames on the bidirectional tunnel stream.
+enum MessageType {
+  MESSAGE_TYPE_UNSPECIFIED = 0;
+  REGISTER = 1;
+  REQUISITION = 2;
+  RESPONSE = 3;
+}
+
+// Message is the wire envelope for reverse-RPC over a single bidirectional stream.
+// payload carries JSON-encoded parameters or results depending on type.
+message Message {
+  string msg_id = 1;
+  MessageType type = 2;
+  bytes payload = 3;
+}
+
+// TunnelService lets an internal-network client dial out to the public server
+// and keep a long-lived bidirectional stream for task dispatch.
+service TunnelService {
+  rpc ConnectTunnel(stream Message) returns (stream Message);
+}

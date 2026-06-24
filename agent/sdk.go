@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 
@@ -10,6 +11,8 @@ import (
 
 	"github.com/laoqiu/open-agent/audit"
 	"github.com/laoqiu/open-agent/capability"
+	"github.com/laoqiu/open-agent/capability/builtin"
+	"github.com/laoqiu/open-agent/capability/tunnel"
 	"github.com/laoqiu/open-agent/flow"
 	"github.com/laoqiu/open-agent/llm"
 	"github.com/laoqiu/open-agent/memory"
@@ -38,6 +41,8 @@ type SDK struct {
 	pool      *Pool
 	rdb       *redis.Client
 	log       *slog.Logger
+	tokens    *security.CapabilityTokenIssuer
+	jwtAuth   *security.JWTVerifier
 }
 
 // NewSDK builds an SDK from config: LLM client, capability + workflow
@@ -105,6 +110,13 @@ func NewSDK(cfg Config) (*SDK, error) {
 		rdb:       rdb,
 		log:       lg.With("component", "agent"),
 	}
+	if cfg.Auth.JWTSecret != "" {
+		sdk.tokens = security.NewCapabilityTokenIssuer(cfg.Auth.JWTSecret, 0)
+		sdk.jwtAuth = security.NewJWTVerifier(cfg.Auth.JWTSecret)
+		if err := sdk.caps.Register(&builtin.TunnelTokenCreate{Issuer: sdk.tokens}); err != nil {
+			return nil, err
+		}
+	}
 	// The per-user actor pool wraps the turn handler: inbound messages are
 	// routed by user and serialized per user, with per-actor session/memory
 	// caches over the shared backends.
@@ -115,6 +127,16 @@ func NewSDK(cfg Config) (*SDK, error) {
 
 // RegisterCapability adds a capability the planner can select.
 func (s *SDK) RegisterCapability(c capability.Capability) error { return s.caps.Register(c) }
+
+// GenerateCapabilityToken issues a JWT for userID so an internal-network client
+// can authenticate when opening a tunnel (Authorization: Bearer <token>).
+// End users can also obtain a token via the tunnel.token.create capability.
+func (s *SDK) GenerateCapabilityToken(userID string) (string, error) {
+	if s.tokens == nil {
+		return "", fmt.Errorf("agent: Auth.JWTSecret is not configured")
+	}
+	return s.tokens.Issue(userID)
+}
 
 // RegisterWorkflow adds a named workflow Spec the planner can trigger.
 func (s *SDK) RegisterWorkflow(meta flow.WorkflowMeta, spec flow.Spec) error {
@@ -134,6 +156,29 @@ func (s *SDK) Roles() *security.MemoryRoleStore { return s.roles }
 
 // Capabilities returns the capability registry (for advanced wiring).
 func (s *SDK) Capabilities() *capability.Registry { return s.caps }
+
+// ServeTunnel listens on addr for internal-network clients and dynamically
+// registers remote capabilities into the existing registry (reverse RPC).
+// It blocks until ctx is cancelled, then gracefully stops the gRPC server.
+func (s *SDK) ServeTunnel(ctx context.Context, addr string, opts ...tunnel.ServerOption) error {
+	if s.jwtAuth == nil {
+		return fmt.Errorf("agent: Auth.JWTSecret is required for ServeTunnel")
+	}
+	all := append([]tunnel.ServerOption{
+		tunnel.WithLogger(s.log.With("component", "tunnel")),
+		tunnel.WithAuth(s.jwtAuth),
+	}, opts...)
+	ts := tunnel.NewServer(s.caps, all...)
+	errCh := make(chan error, 1)
+	go func() { errCh <- ts.Listen(addr) }()
+	select {
+	case <-ctx.Done():
+		ts.Stop()
+		return ctx.Err()
+	case err := <-errCh:
+		return err
+	}
+}
 
 // Redis returns the Redis client, or nil when running in-memory.
 func (s *SDK) Redis() *redis.Client { return s.rdb }

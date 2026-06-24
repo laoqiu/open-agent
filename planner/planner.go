@@ -134,7 +134,7 @@ func buildPlanSystem(in Input) string {
 	sb.WriteString(`- name: 当 action 为 capability/workflow 时，对应的名称` + "\n")
 	sb.WriteString(`- args: 从用户消息中能提取到的参数键值对（提取不到就省略，不要编造）` + "\n")
 	sb.WriteString(`- reply: 当 action 为 respond 时，直接回复用户的话` + "\n")
-	sb.WriteString("\n示例：{\"action\":\"capability\",\"name\":\"leave.create\",\"args\":{\"reason\":\"回老家\"}}\n")
+	sb.WriteString("示例：{\"action\":\"capability\",\"name\":\"leave.create\",\"args\":{\"reason\":\"回老家\"}}\n")
 	return sb.String()
 }
 
